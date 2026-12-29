@@ -50,6 +50,8 @@ const asyncHandler = (fn) => (req, res, next) => {
 
 const cacheMiddleware = (cache, keyGenerator) => {
   return (req, res, next) => {
+    // Search responses are dynamic; never let browsers or proxies cache them.
+    res.set('Cache-Control', 'no-store');
     const cacheKey = keyGenerator(req);
     const cachedResult = cache.get(cacheKey);
     if (cachedResult) {
@@ -79,6 +81,10 @@ const cacheResponse = (cache, key, data, ttl = 3600) => {
 const app = express();
 const URL = config.url;
 const port = config.port;
+
+// API responses are dynamic and cached in-process by NodeCache. Disable HTTP
+// ETag/304 revalidation so clients never reuse a stale cached body.
+app.disable('etag');
 
 let corsOptions = {
   origin: [URL],
@@ -387,75 +393,77 @@ async function generateBingoBoard(boardName, reqBody) {
   const data = img.replace(/^data:image\/\w+;base64,/, "");
   return Buffer.from(data, "base64");
 }
+const GOODREADS_HEADERS = {
+  Accept: "application/json",
+  "User-Agent": "book-bingo/1.1"
+};
+const SEARCH_MAX_ATTEMPTS = 2;
+const SEARCH_RETRY_DELAY_MS = 500;
+const SEARCH_TIMEOUT_MS = 8000;
+
 async function fetchSearchResults(inputValue) {
   const response = await fetch(
-    `https://www.goodreads.com/search?utf8=%E2%9C%93&q=${inputValue}&search_type=books&per_page=10`
+    `https://www.goodreads.com/book/auto_complete?format=json&q=${encodeURIComponent(inputValue)}`,
+    {
+      headers: GOODREADS_HEADERS,
+      signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS)
+    }
   );
+
+  if (!response.ok) {
+    throw new Error(`Goodreads search returned HTTP ${response.status}`);
+  }
+
   const body = await response.text();
+  let books;
+  try {
+    books = JSON.parse(body);
+  } catch (error) {
+    const contentType = response.headers.get("content-type") || "unknown";
+    throw new Error(`Goodreads search returned non-JSON response (${contentType})`);
+  }
 
-  const $ = cheerio.load(body);
+  if (!Array.isArray(books)) {
+    throw new Error("Goodreads search returned an unexpected payload");
+  }
 
-  const processBookTitles = () => {
-    const titles = {};
-    $(".bookTitle").each((i, title) => {
-      titles[i] = {
-        id: i,
-        title: $(title).text().trim()
-      };
-    });
-    return titles;
-  };
-
-  const processAuthors = () => {
-    const authors = {};
-    $("*[itemprop = 'author']").each((i, author) => {
-      authors[i] = $(author).text().split("(")[0].trim().replace(/\n\n\n/g, "");
-    });
-    return authors;
-  };
-
-  const processCovers = () => {
-    const covers = {};
-    $(".bookCover").each((i, cover) => {
-      covers[i] = $(cover).attr("src").replace(/_[^]+_./g, "");
-    });
-    return covers;
-  };
-
-  const processEditions = async () => {
-    const editions = {};
-    $("a[href^='/work/editions/']").each((i, edition) => {
-      editions[i] = $(edition).attr("href").match(/[^\D]+/g);
-    });
-    return editions;
-  };
-
-  const [titles, authors, covers, editions] = await Promise.all([
-    processBookTitles(),
-    processAuthors(),
-    processCovers(),
-    processEditions()
-  ]);
-
-  // Combine results
   const resList = {};
-  Object.keys(titles).forEach(i => {
+  books.forEach((book, i) => {
     resList[i] = {
-      ...titles[i],
-      author: authors[i],
-      imgLink: covers[i],
-      edition: editions[i][0]
+      id: i,
+      title: book.title || "",
+      author: book.author?.name || "",
+      imgLink: (book.imageUrl || "").replace(/_[^]+_./g, ""),
+      edition: book.workId
     };
   });
 
   return resList;
 }
 
+async function fetchSearchResultsWithRetry(inputValue) {
+  let lastError;
+
+  for (let attempt = 1; attempt <= SEARCH_MAX_ATTEMPTS; attempt++) {
+    try {
+      return await fetchSearchResults(inputValue);
+    } catch (error) {
+      lastError = error;
+      console.error(`Goodreads search attempt ${attempt} failed for "${inputValue}": ${error.message}`);
+      if (attempt < SEARCH_MAX_ATTEMPTS) {
+        await new Promise((resolve) => setTimeout(resolve, SEARCH_RETRY_DELAY_MS));
+      }
+    }
+  }
+
+  throw lastError;
+}
+
 app.get("/scrape",
   validateQuery('search_q', (val) => val && val.length > 0),
   cacheMiddleware(cache, (req) => `search_${req.query.search_q.toLowerCase().trim()}`),
   asyncHandler(async (req, res) => {
-    const resList = await fetchSearchResults(req.query.search_q);
+    const resList = await fetchSearchResultsWithRetry(req.query.search_q);
     if (Object.keys(resList).length > 0) {
       cacheResponse(cache, req.cacheKey, resList);
     }
