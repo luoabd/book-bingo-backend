@@ -235,6 +235,30 @@ async function drawStars(ctx, config, prompt, i, j) {
       ctx.drawImage(starImage, x, y, config.wStar, config.hStar);
       ctx.restore();
     }
+  } else if (config.fileName.includes('fullybooked27')) {
+    const starImage = await getStarImage(true);
+    const x = config.xStar + config.xCoverPad * j;
+    const yStart = config.yStar + config.yCoverPad * i;
+    // Vertical star layout in the side strip
+    for (let k = 0; k < fullStars; k++) {
+      ctx.drawImage(
+        starImage,
+        x,
+        yStart + k * config.yStarPad,
+        config.wStar,
+        config.hStar
+      );
+    }
+    if (hasHalfStar) {
+      const y = yStart + fullStars * config.yStarPad;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, config.wStar / 2, config.hStar);
+      ctx.clip();
+      ctx.drawImage(starImage, x, y, config.wStar, config.hStar);
+      ctx.restore();
+    }
   } else {
     const starImage = await getStarImage();
     const x = config.xStar + config.xCoverPad * j;
@@ -557,7 +581,7 @@ app.get("/media/search",
 );
 
 app.post("/canvas",
-  validateQuery('board', (val) => val && ['fullybooked26', 'rfantasy', 'bongo24'].includes(val)),
+  validateQuery('board', (val) => val && ['fullybooked26', 'fullybooked27', 'rfantasy', 'bongo24'].includes(val)),
   asyncHandler(async (req, res) => {
     const boardBuffer = await generateBingoBoard(req.query.board, req.body);
     res.contentType("image/png");
