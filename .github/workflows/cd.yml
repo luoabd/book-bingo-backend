@@ -1,34 +1,42 @@
-# This is a basic workflow to help you get started with Actions
+name: Deploy backend
 
-name: Node.js CD
-
-# Controls when the action will run. 
 on:
-  # Triggers the workflow on push or pull request events but only for the master branch
   push:
-    branches: [ main ]
+    branches: [main]
+  workflow_dispatch:
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-production
+  cancel-in-progress: false
+
 jobs:
-  # This workflow contains a single job called "build"
-  build:
-    # The type of runner that the job will run on
+  deploy:
+    name: Deploy
     runs-on: ubuntu-latest
-
-    # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
-    - name: Deploy using ssh
-      uses: appleboy/ssh-action@master
-      with:
-        host: ${{ secrets.HOST }}
-        username: ${{ secrets.USERNAME }}
-        key: ${{ secrets.PRIVATE_KEY }}
-        port: 22
-        script: |
-          eval `ssh-agent -s`
-          ssh-add ~/.ssh/id_rsa_luoabd-github
-          cd /extra/book-bingo/book-bingo-backend/
-          git pull origin main
-          git status
-          npm install --only=prod
-          NODE_ENV='production' npx pm2 restart server --update-env
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.5
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.PRIVATE_KEY }}
+          port: 22
+          command_timeout: 15m
+          script: |
+            set -eu
+            export GIT_TERMINAL_PROMPT=0
+            eval "$(ssh-agent -s)"
+            ssh-add ~/.ssh/id_rsa_luoabd-github 2>/dev/null || true
+            cd /extra/book-bingo/book-bingo-backend
+            git fetch origin main
+            git reset --hard origin/main
+            node --version
+            npm --version
+            node -e "const v = process.versions.node.split('.').map(Number); if (v[0] < 20 || (v[0] === 20 && v[1] < 18)) { console.error('Node >= 20.18.1 is required, found ' + process.versions.node); process.exit(1); }"
+            npm install --omit=dev --no-audit --no-fund
+            node --check server.js
+            NODE_ENV=production npx pm2 restart server --update-env
+            npx pm2 save
