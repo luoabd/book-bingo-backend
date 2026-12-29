@@ -28,13 +28,22 @@ jobs:
           script: |
             set -eu
             export GIT_TERMINAL_PROMPT=0
+
+            export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+            if [ -s "$NVM_DIR/nvm.sh" ]; then
+              . "$NVM_DIR/nvm.sh"
+              nvm use 20 >/dev/null
+            fi
+
+            command -v node
+            node --version
+            npm --version
+
             eval "$(ssh-agent -s)"
             ssh-add ~/.ssh/id_rsa_luoabd-github 2>/dev/null || true
             cd /extra/book-bingo/book-bingo-backend
             git fetch origin main
             git reset --hard origin/main
-            node --version
-            npm --version
             node -e "const v = process.versions.node.split('.').map(Number); if (v[0] < 20 || (v[0] === 20 && v[1] < 18)) { console.error('Node >= 20.18.1 is required, found ' + process.versions.node); process.exit(1); }"
             npm install --omit=dev --no-audit --no-fund
             node --check server.js

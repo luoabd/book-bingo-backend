@@ -1,4 +1,27 @@
 {
+  "fullybooked27": {
+    "fileName": "fullybooked27",
+    "dimensions": {
+      "xCanvas": 1334,
+      "yCanvas": 2000
+    },
+    "grid": {
+      "xCover": 96,
+      "yCover": 377,
+      "xCoverPad": 236.5,
+      "yCoverPad": 328.25,
+      "wCover": 150,
+      "hCover": 248
+    },
+    "stars": {
+      "xStar": 263.5,
+      "yStar": 383,
+      "yStarPad": 36,
+      "wStar": 28,
+      "hStar": 30
+    },
+    "features": []
+  },
   "fullybooked26": {
     "fileName": "fullybooked26",
     "dimensions": {
